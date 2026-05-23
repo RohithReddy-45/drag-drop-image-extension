@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Drag Drop Image Saver — Settings</title>
+
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+
+
+    <main class="page">
+      <!-- Header -->
+      <header class="page-header">
+        <div class="header-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="17 8 12 3 7 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <line x1="12" y1="3" x2="12" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="header-text">
+          <h1>Settings</h1>
+          <p class="header-subtitle">Drag Drop Image Saver</p>
+        </div>
+      </header>
+
+      <!-- Save Folder Card -->
+      <section class="card" id="card-folder">
+        <div class="card-label">
+          <span class="card-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          Save Folder
+        </div>
+        <h2>Destination Folder</h2>
+        <p class="desc">Choose where your dropped images are saved. Defaults to your browser's Downloads folder.</p>
+
+        <div class="folder-status-pill" id="folderStatus">
+          <span class="pill-dot"></span>
+          <span class="pill-text">Default browser Downloads</span>
+        </div>
+
+        <div class="row">
+          <button id="chooseFolderBtn" class="btn btn-primary" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Choose Folder
+          </button>
+          <button id="clearFolderBtn" class="btn btn-ghost" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <polyline points="3 6 5 6 21 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Clear
+          </button>
+        </div>
+      </section>
+
+      <!-- Popup Delay Card -->
+      <section class="card" id="card-delay">
+        <div class="card-label">
+          <span class="card-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+              <polyline points="12 6 12 12 16 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          Timing
+        </div>
+        <h2>Popup Delay</h2>
+        <p class="desc">How long to wait before the drop popup appears while dragging an image.</p>
+
+        <div class="delay-display">
+          <span id="delayValue" class="delay-number">260</span>
+          <span class="delay-unit">ms</span>
+        </div>
+
+        <div class="range-wrapper">
+          <span class="range-tick">100</span>
+          <input id="delayRange" class="range-input" type="range" min="100" max="2000" step="10" />
+          <span class="range-tick">2000</span>
+        </div>
+
+        <div class="delay-presets">
+          <button class="preset-btn" data-value="150" type="button">Fast</button>
+          <button class="preset-btn" data-value="260" type="button">Default</button>
+          <button class="preset-btn" data-value="500" type="button">Relaxed</button>
+          <button class="preset-btn" data-value="1000" type="button">Slow</button>
+        </div>
+
+        <button id="saveDelayBtn" class="btn btn-primary" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="17 21 17 13 7 13 7 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="7 3 7 8 15 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Save Delay
+        </button>
+      </section>
+
+      <!-- Quick Tips Card -->
+      <section class="card card-tips" id="card-tips">
+        <div class="card-label">
+          <span class="card-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+              <line x1="12" y1="16" x2="12" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <line x1="12" y1="8" x2="12.01" y2="8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          Tips
+        </div>
+        <h2>Quick Tips</h2>
+        <ul class="tips">
+          <li>
+            <span class="tip-icon">⚡</span>
+            Use 220–350 ms delay for a natural drag experience.
+          </li>
+          <li>
+            <span class="tip-icon">🔐</span>
+            If your browser asks for folder permission again, click <strong>Choose Folder</strong> and re-select the same folder.
+          </li>
+          <li>
+            <span class="tip-icon">▶️</span>
+            Keep the extension in <strong>Start</strong> mode from the popup before dragging images.
+          </li>
+        </ul>
+      </section>
+
+      <p id="message" class="message" aria-live="polite"></p>
+    </main>
+
+    <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="false"></div>
+
+    <script src="fs-store.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>
