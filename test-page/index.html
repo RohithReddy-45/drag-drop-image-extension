@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DDIS Image Quality Test Page</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", sans-serif;
+        background: #f3f6fb;
+        color: #15233a;
+      }
+      body {
+        margin: 0;
+        padding: 28px;
+      }
+      h1 {
+        margin: 0 0 8px;
+      }
+      p {
+        margin: 0 0 22px;
+        opacity: 0.8;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 18px;
+      }
+      figure {
+        margin: 0;
+        background: #fff;
+        border: 1px solid #d5deee;
+        border-radius: 12px;
+        padding: 12px;
+      }
+      figcaption {
+        margin-top: 10px;
+        font-size: 13px;
+        line-height: 1.35;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: #dce6f5;
+      }
+      code {
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Drag Drop Image Saver — quality fixtures</h1>
+    <p>
+      Start the extension, then drag each image into the drop popup. Saved files
+      should match the full-resolution source, not the smaller display asset.
+    </p>
+
+    <div class="grid">
+      <figure>
+        <a href="./images/full.png">
+          <img
+            src="./images/thumb.png"
+            width="300"
+            height="200"
+            alt="Linked thumbnail to full PNG"
+          />
+        </a>
+        <figcaption>
+          Gallery link pattern<br />
+          <code>thumb → href full.png (1200×800)</code>
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img
+          src="./images/medium.png"
+          srcset="./images/thumb.png 300w, ./images/medium.png 600w, ./images/full.png 1200w"
+          sizes="220px"
+          alt="Srcset with larger candidate"
+        />
+        <figcaption>
+          Srcset ranking<br />
+          <code>should pick full.png 1200w</code>
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img
+          src="./images/photo-300x200.png"
+          alt="WordPress-style sized filename"
+        />
+        <figcaption>
+          WordPress size suffix<br />
+          <code>photo-300x200.png → photo.png</code>
+        </figcaption>
+      </figure>
+
+      <figure>
+        <img
+          src="./images/thumb.png"
+          data-original="./images/full.png"
+          alt="data-original full asset"
+        />
+        <figcaption>
+          data-original attribute<br />
+          <code>should prefer full.png</code>
+        </figcaption>
+      </figure>
+    </div>
+  </body>
+</html>

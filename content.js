@@ -14,6 +14,7 @@ let dragDelayTimer = null;
 let currentDragImageUrl = "";
 let currentDragCandidateUrls = [];
 let currentSuggestedName = "";
+let currentDragNaturalWidth = 0;
 let lastPointerX = 0;
 let lastPointerY = 0;
 
@@ -64,7 +65,7 @@ function onDragStart(event) {
   currentDragImageUrl = dragInfo.url;
   currentDragCandidateUrls = dragInfo.candidateUrls;
   currentSuggestedName = dragInfo.suggestedName;
-  currentClientHints = dragInfo.clientHints || null;
+  currentDragNaturalWidth = dragInfo.naturalWidth || 0;
   lastPointerX = event.clientX;
   lastPointerY = event.clientY;
 
@@ -116,6 +117,9 @@ function getDragImageInfo(event) {
   const target = event.target instanceof Element ? event.target : null;
   const candidateUrls = collectCandidateImageUrls(target, event.dataTransfer);
 
+  const directImage = target?.closest("img");
+  const naturalWidth = directImage?.naturalWidth || 0;
+
   if (candidateUrls.length > 0) {
     const bestUrl = candidateUrls[0];
     console.debug("[DDIS] candidate URLs (sorted best→worst):", candidateUrls);
@@ -124,10 +128,10 @@ function getDragImageInfo(event) {
       url: bestUrl,
       candidateUrls,
       suggestedName: extractNameFromUrl(bestUrl),
+      naturalWidth,
     };
   }
 
-  const directImage = target?.closest("img");
   if (directImage?.currentSrc || directImage?.src) {
     const src = directImage.currentSrc || directImage.src;
     console.debug("[DDIS] fallback to currentSrc/src:", src);
@@ -135,16 +139,19 @@ function getDragImageInfo(event) {
       url: src,
       candidateUrls: [src],
       suggestedName: extractNameFromUrl(src),
+      naturalWidth,
     };
   }
 
   const anchor = target?.closest("a[href]");
   const href = anchor?.getAttribute("href") || "";
   if (href && seemsImageUrl(href)) {
+    const absolute = new URL(href, window.location.href).toString();
     return {
-      url: new URL(href, window.location.href).toString(),
-      candidateUrls: [new URL(href, window.location.href).toString()],
+      url: absolute,
+      candidateUrls: [absolute],
       suggestedName: extractNameFromUrl(href),
+      naturalWidth,
     };
   }
 
@@ -153,6 +160,7 @@ function getDragImageInfo(event) {
     url: transferUrl,
     candidateUrls: transferUrl ? [transferUrl] : [],
     suggestedName: extractNameFromUrl(transferUrl),
+    naturalWidth,
   };
 }
 
@@ -162,63 +170,71 @@ function collectCandidateImageUrls(target, dataTransfer) {
   const picture = directImage?.closest("picture") || null;
   const anchor = target?.closest("a[href]") || null;
 
-  // The natural size tells us what the browser actually loaded — use it to
-  // favour the srcset entry that matches (or exceeds) it.
-  const naturalW = directImage?.naturalWidth || 0;
-
   const imageDataAttrs = [
     "data-original",
     "data-full",
+    "data-full-url",
     "data-zoom-src",
+    "data-zoom",
     "data-large",
+    "data-hi-res",
+    "data-highres",
+    "data-lazy-src",
     "data-src",
     "data-image",
     "data-url",
   ];
 
+  const pushWithFullRes = (rawUrl, baseScore) => {
+    const normalized = normalizeHttpLikeUrl(rawUrl);
+    if (!normalized) {
+      return;
+    }
+
+    // Prefer URLs that already look unresized; demote obvious thumbs.
+    const sizeHint = estimateUrlPixelWidth(normalized);
+    const resizedPenalty = looksLikeResizedUrl(normalized) ? 800 : 0;
+    pushUniqueCandidate(
+      candidates,
+      normalized,
+      baseScore + sizeHint - resizedPenalty,
+    );
+
+    const fullRes = resolveFullResUrl(normalized);
+    if (fullRes && fullRes !== normalized) {
+      const fullHint = estimateUrlPixelWidth(fullRes);
+      pushUniqueCandidate(
+        candidates,
+        fullRes,
+        baseScore + 1800 + Math.max(fullHint, sizeHint + 400),
+      );
+    }
+  };
+
   if (directImage) {
-    // data-* attrs that explicitly point to originals/full-res
+    // Explicit original/full-res attributes beat display-sized srcset entries.
     imageDataAttrs.forEach((attr, index) => {
       const val = directImage.getAttribute(attr) || "";
       if (val) {
-        pushUniqueCandidate(candidates, val, 9000 - index * 50);
-        const fullRes = resolveFullResUrl(val);
-        if (fullRes && fullRes !== normalizeHttpLikeUrl(val)) {
-          pushUniqueCandidate(candidates, fullRes, 10000 - index * 50);
-        }
+        pushWithFullRes(val, 12000 - index * 40);
       }
     });
 
-    // srcset — pick the highest-width descriptor as the best bet for full-res.
-    // Boost an entry that matches the browser's actually-loaded naturalWidth
-    // so we download exactly what the browser rendered at highest quality.
+    // srcset / <picture>: always prefer the largest width descriptor.
+    // Do NOT boost the currently loaded naturalWidth — that is often only the
+    // viewport/DPR-appropriate size and causes slightly soft downloads.
     const srcsetEntries = parseSrcsetCandidates(directImage.srcset);
     srcsetEntries.forEach(({ url, score }) => {
-      // Extra boost if this is the entry the browser chose (naturalWidth match)
-      const naturalBoost = naturalW > 0 && score === naturalW ? 500 : 0;
-      pushUniqueCandidate(candidates, url, 6000 + score + naturalBoost);
-      const fullRes = resolveFullResUrl(url);
-      if (fullRes && fullRes !== url) {
-        pushUniqueCandidate(candidates, fullRes, 6500 + score + naturalBoost);
-      }
+      pushWithFullRes(url, 7000 + score);
     });
 
-    // currentSrc / src as fallbacks
     const currentSrc = normalizeHttpLikeUrl(directImage.currentSrc || "");
     const src = normalizeHttpLikeUrl(directImage.src || "");
     if (currentSrc) {
-      pushUniqueCandidate(candidates, currentSrc, 5000);
-      const fullRes = resolveFullResUrl(currentSrc);
-      if (fullRes && fullRes !== currentSrc) {
-        pushUniqueCandidate(candidates, fullRes, 5500);
-      }
+      pushWithFullRes(currentSrc, 5200);
     }
     if (src) {
-      pushUniqueCandidate(candidates, src, 3500);
-      const fullRes = resolveFullResUrl(src);
-      if (fullRes && fullRes !== src) {
-        pushUniqueCandidate(candidates, fullRes, 4000);
-      }
+      pushWithFullRes(src, 3600);
     }
   }
 
@@ -226,11 +242,7 @@ function collectCandidateImageUrls(target, dataTransfer) {
     picture.querySelectorAll("source[srcset]").forEach((source) => {
       parseSrcsetCandidates(source.getAttribute("srcset") || "").forEach(
         ({ url, score }) => {
-          pushUniqueCandidate(candidates, url, 7000 + score);
-          const fullRes = resolveFullResUrl(url);
-          if (fullRes && fullRes !== url) {
-            pushUniqueCandidate(candidates, fullRes, 7500 + score);
-          }
+          pushWithFullRes(url, 7800 + score);
         },
       );
     });
@@ -240,30 +252,100 @@ function collectCandidateImageUrls(target, dataTransfer) {
     imageDataAttrs.forEach((attr, index) => {
       const val = anchor.getAttribute(attr) || "";
       if (val) {
-        pushUniqueCandidate(candidates, val, 8500 - index * 50);
-        const fullRes = resolveFullResUrl(val);
-        if (fullRes && fullRes !== normalizeHttpLikeUrl(val)) {
-          pushUniqueCandidate(candidates, fullRes, 9500 - index * 50);
-        }
+        pushWithFullRes(val, 12500 - index * 40);
       }
     });
   }
 
+  // Gallery pattern: thumbnail <img> inside <a href="full.jpg">.
+  // Prefer the linked asset strongly over the displayed bitmap.
   const anchorHref = anchor?.getAttribute("href") || "";
   if (anchorHref && seemsImageUrl(anchorHref)) {
-    pushUniqueCandidate(candidates, anchorHref, 4500);
+    pushWithFullRes(anchorHref, 14000);
   }
 
   const transferUrl = readImageUrlFromDataTransfer(dataTransfer);
   if (transferUrl) {
-    pushUniqueCandidate(candidates, transferUrl, 1500);
-    const fullRes = resolveFullResUrl(transferUrl);
-    if (fullRes && fullRes !== normalizeHttpLikeUrl(transferUrl)) {
-      pushUniqueCandidate(candidates, fullRes, 2000);
-    }
+    // dataTransfer usually mirrors the dragged src (display size), so keep it low.
+    pushWithFullRes(transferUrl, 1200);
   }
 
   return sortCandidateEntries(candidates);
+}
+
+function estimateUrlPixelWidth(rawUrl) {
+  const normalized = normalizeHttpLikeUrl(rawUrl);
+  if (!normalized || normalized.startsWith("data:")) {
+    return 0;
+  }
+
+  try {
+    const url = new URL(normalized);
+    const params = url.searchParams;
+    for (const key of ["w", "width", "maxwidth", "max_width", "fit"]) {
+      const value = params.get(key);
+      if (!value) {
+        continue;
+      }
+      const match = String(value).match(/(\d{2,5})/);
+      if (match) {
+        return Number.parseInt(match[1], 10);
+      }
+    }
+
+    const path = `${url.pathname}${url.search}`;
+    const patterns = [
+      /[=/]s(?:=|)?(\d{2,5})(?:[/?-]|$)/i,
+      /[=/]w(\d{2,5})(?:[/?-]|$)/i,
+      /_(\d{2,5})x\d+/i,
+      /-(\d{2,5})x\d+/i,
+      /\/(\d{2,5})x\d+\//i,
+      /[?&](?:w|width)=(\d{2,5})/i,
+    ];
+
+    let best = 0;
+    for (const pattern of patterns) {
+      const match = path.match(pattern);
+      if (match) {
+        best = Math.max(best, Number.parseInt(match[1], 10));
+      }
+    }
+    return best;
+  } catch (_error) {
+    return 0;
+  }
+}
+
+function looksLikeResizedUrl(rawUrl) {
+  const normalized = normalizeHttpLikeUrl(rawUrl);
+  if (!normalized || normalized.startsWith("data:")) {
+    return false;
+  }
+
+  try {
+    const url = new URL(normalized);
+    if (url.pathname === "/_next/image") {
+      return true;
+    }
+    if (url.pathname.includes("/cdn-cgi/image/")) {
+      return true;
+    }
+    if (
+      /(?:_|\-)\d{2,5}x\d{2,5}(?=\.(?:avif|bmp|gif|jpe?g|png|webp))/i.test(
+        url.pathname,
+      )
+    ) {
+      return true;
+    }
+    if (/[=/](?:s|w)\d{2,5}(?:-|\/|\?|$)/i.test(`${url.pathname}${url.search}`)) {
+      return true;
+    }
+    return ["w", "h", "width", "height", "resize", "fit", "quality", "q"].some(
+      (key) => url.searchParams.has(key),
+    );
+  } catch (_error) {
+    return false;
+  }
 }
 
 function parseSrcsetCandidates(srcset) {
@@ -338,6 +420,66 @@ function resolveFullResUrl(rawUrl) {
       try {
         return new URL(inner, url.origin).toString();
       } catch (_e) {}
+    }
+  }
+
+  // ── Cloudflare Image Resizing ───────────────────────────────────────────────
+  // e.g. /cdn-cgi/image/width=800,quality=75/https://example.com/photo.jpg
+  //  or  /cdn-cgi/image/width=800/path/to/photo.jpg
+  if (url.pathname.includes("/cdn-cgi/image/")) {
+    const marker = "/cdn-cgi/image/";
+    const idx = url.pathname.indexOf(marker);
+    const rest = url.pathname.slice(idx + marker.length);
+    const slash = rest.indexOf("/");
+    if (slash >= 0) {
+      const target = rest.slice(slash + 1);
+      if (/^https?:\/\//i.test(target)) {
+        try {
+          return new URL(target).toString();
+        } catch (_e) {}
+      }
+      if (target) {
+        try {
+          return new URL(`/${target}`.replace(/^\/+/, "/"), url.origin).toString();
+        } catch (_e) {}
+      }
+    }
+  }
+
+  // ── Google User Content / lh3 thumbnails ────────────────────────────────────
+  // e.g. .../abc=w400-h300-rw  or  .../abc=s400  or  .../abc=w400
+  if (
+    /(googleusercontent|ggpht|google)\.com$/i.test(url.hostname) ||
+    url.hostname.endsWith("googleusercontent.com")
+  ) {
+    const cleanedPath = url.pathname.replace(
+      /(?:=|\/)(?:[swh]\d{2,5}|w\d{2,5}-h\d{2,5})(?:-[a-z0-9-]+)*$/i,
+      "",
+    );
+    if (cleanedPath !== url.pathname) {
+      const cleaned = new URL(url);
+      cleaned.pathname = cleanedPath;
+      cleaned.search = "";
+      return cleaned.toString();
+    }
+    if (url.searchParams.has("sz")) {
+      const cleaned = new URL(url);
+      cleaned.searchParams.delete("sz");
+      return cleaned.toString();
+    }
+  }
+
+  // ── WordPress attachment sizes in filename ──────────────────────────────────
+  // e.g. photo-1024x768.jpg → photo.jpg   (also -scaled)
+  {
+    const wpPath = url.pathname.replace(
+      /-(?:\d{2,5}x\d{2,5}|scaled)(?=\.(?:avif|bmp|gif|jpe?g|png|webp)$)/i,
+      "",
+    );
+    if (wpPath !== url.pathname) {
+      const cleaned = new URL(url);
+      cleaned.pathname = wpPath;
+      return cleaned.toString();
     }
   }
 
@@ -457,15 +599,15 @@ function resolveFullResUrl(rawUrl) {
   // e.g. /300x200/image.webp  →  /image.webp
   //      /w300/image.webp     →  /image.webp
   //      /thumbnail/image.jpg →  /image.jpg
+  // Note: do not use RegExp#test with a shared /g regex — lastIndex would
+  // make subsequent replace calls skip matches intermittently.
   const SIZE_PATH_RE =
     /\/(?:\d+x\d+|w_?\d+|h_?\d+|\d+w|\d+h|thumbnail|thumb|small|medium|large|preview|resize|scaled|crop|square)(?=\/)/gi;
-  if (SIZE_PATH_RE.test(url.pathname)) {
-    const newPath = url.pathname.replace(SIZE_PATH_RE, "") || "/";
-    if (newPath !== url.pathname) {
-      const pathCleaned = new URL(url);
-      pathCleaned.pathname = newPath;
-      return pathCleaned.toString();
-    }
+  const sizeStrippedPath = url.pathname.replace(SIZE_PATH_RE, "") || "/";
+  if (sizeStrippedPath !== url.pathname) {
+    const pathCleaned = new URL(url);
+    pathCleaned.pathname = sizeStrippedPath;
+    return pathCleaned.toString();
   }
 
   // ── Generic CDN / CMS resize query params ────────────────────────────────────
@@ -622,10 +764,13 @@ function showOverlay() {
   }
 
   const el = getOverlayElement();
-  updatePanelPosition(lastPointerX, lastPointerY);
+  // Make the overlay measurable before clamping — with display:none the panel
+  // reports 0×0 and can open clipped against the right/bottom edges.
   el.style.display = "flex";
+  updatePanelPosition(lastPointerX, lastPointerY);
 
   requestAnimationFrame(() => {
+    updatePanelPosition(lastPointerX, lastPointerY);
     el.classList.add("ddis-visible");
   });
 }
@@ -648,7 +793,7 @@ function resetDragState() {
   currentDragImageUrl = "";
   currentDragCandidateUrls = [];
   currentSuggestedName = "";
-  currentClientHints = null;
+  currentDragNaturalWidth = 0;
 }
 
 function getOverlayElement() {
@@ -702,7 +847,6 @@ function getOverlayElement() {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       text-align: center;
       padding: 14px;
-      backdrop-filter: blur(3px);
       pointer-events: auto;
       transform: translate3d(var(--ddis-x, 16px), var(--ddis-y, 16px), 0) scale(1);
       transition: transform 0.11s ease, background 0.12s ease, border-color 0.12s ease;
@@ -763,7 +907,8 @@ function getOverlayElement() {
     event.stopPropagation();
 
     const transferUrl = readImageUrlFromDataTransfer(event.dataTransfer);
-    const imageUrl = transferUrl || currentDragImageUrl;
+    // Prefer the ranked candidate list gathered at dragstart. dataTransfer often
+    // only exposes the display-sized src, which is the usual "slightly blurry" case.
     const candidateUrls = Array.from(
       new Set(
         [
@@ -773,8 +918,10 @@ function getOverlayElement() {
         ].filter(Boolean),
       ),
     );
+    const imageUrl = candidateUrls[0] || currentDragImageUrl || transferUrl;
     const suggestedName =
-      extractNameFromUrl(transferUrl) || currentSuggestedName;
+      currentSuggestedName || extractNameFromUrl(imageUrl);
+    const minWidthHint = currentDragNaturalWidth || 0;
 
     overlay.classList.remove("ddis-over");
     overlay.classList.add("ddis-saving");
@@ -795,13 +942,15 @@ function getOverlayElement() {
         candidateUrls,
         pageUrl: window.location.href,
         suggestedName,
+        minWidthHint,
       });
 
       if (!response?.ok) {
         throw new Error(response?.error || "Download failed.");
       }
 
-      showToast(`Saved: ${response.fileName}`);
+      const where = response.savedTo ? ` → ${response.savedTo}` : "";
+      showToast(`Saved: ${response.fileName}${where}`);
     } catch (error) {
       showToast(error.message || String(error), true);
     }
@@ -821,8 +970,10 @@ function updatePanelPosition(pointerX, pointerY) {
   }
 
   const rect = panel.getBoundingClientRect();
-  const maxX = Math.max(8, window.innerWidth - rect.width - 8);
-  const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+  const panelWidth = Math.max(rect.width, Math.min(285, window.innerWidth - 24));
+  const panelHeight = Math.max(rect.height, 125);
+  const maxX = Math.max(8, window.innerWidth - panelWidth - 8);
+  const maxY = Math.max(8, window.innerHeight - panelHeight - 8);
 
   const nextX = clamp(pointerX + CURSOR_OFFSET_X, 8, maxX);
   const nextY = clamp(pointerY + CURSOR_OFFSET_Y, 8, maxY);

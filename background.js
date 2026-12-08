@@ -107,83 +107,228 @@ async function handleDownloadImage(message) {
     throw new Error("No image URL received.");
   }
 
-  let lastError = null;
+  let dirHandle = null;
+  let folderMode = true;
 
-  for (const rawUrl of candidateUrls) {
-    if (rawUrl.startsWith("blob:")) {
-      continue;
-    }
-
-    try {
-      const savedName = await saveIntoChosenDirectory(rawUrl, message.suggestedName, message.pageUrl);
-      return { fileName: savedName, savedTo: settings.selectedFolderName || "chosen folder" };
-    } catch (error) {
-      if (error?.message === SAVE_ERROR.NO_SELECTED_FOLDER) {
-        return fallbackToDownloads(candidateUrls, message.suggestedName);
-      }
-
-      if (error?.message === SAVE_ERROR.FOLDER_PERMISSION_REQUIRED) {
-        throw new Error("Write access is required. Open Settings and click Choose Folder to re-grant access.");
-      }
-
-      if (error?.message === SAVE_ERROR.FOLDER_UNAVAILABLE) {
-        throw new Error("Selected folder is unavailable. Re-choose the folder in Settings.");
-      }
-
-      lastError = error;
-    }
-  }
-
-  if (lastError) {
-    throw lastError;
-  }
-
-  throw new Error("No downloadable image source was found.");
-}
-
-async function saveIntoChosenDirectory(rawUrl, suggestedName, pageUrl) {
-  let dirHandle;
   try {
     dirHandle = await fsdbGetSelectedDirectoryHandle();
   } catch (_error) {
-    throw new Error(SAVE_ERROR.FOLDER_UNAVAILABLE);
+    throw new Error("Selected folder is unavailable. Re-choose the folder in Settings.");
   }
 
   if (!dirHandle) {
-    throw new Error(SAVE_ERROR.NO_SELECTED_FOLDER);
+    folderMode = false;
+  } else {
+    const permission = await queryDirectoryPermission(dirHandle);
+    if (permission !== "granted") {
+      // Help the user recover quickly after extension reload / permission reset.
+      chrome.runtime.openOptionsPage?.();
+      throw new Error("Write access is required. Re-choose the folder in Settings (Allow on every visit).");
+    }
   }
 
-  const permission = await queryDirectoryPermission(dirHandle);
-  if (permission !== "granted") {
-    throw new Error(SAVE_ERROR.FOLDER_PERMISSION_REQUIRED);
+  if (!folderMode) {
+    return fallbackToDownloads(candidateUrls, message.suggestedName);
   }
 
-  let response;
-  try {
-    response = await fetchImageSource(rawUrl, pageUrl);
-  } catch (_error) {
-    throw new Error("Could not fetch image data from source URL.");
-  }
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch image (${response.status}).`);
-  }
-
-  const fileBlob = await response.blob();
-  const responseContentType = response.headers.get("content-type") || fileBlob.type || "";
-  const baseName = sanitizeFileName(resolveFileName(rawUrl, suggestedName, responseContentType));
+  const best = await pickBestImageBlob(candidateUrls, message.pageUrl, message.minWidthHint);
+  const responseContentType = best.contentType || best.blob.type || "";
+  const baseName = sanitizeFileName(
+    resolveFileName(best.url, message.suggestedName, responseContentType),
+  );
   const fileName = await makeUniqueFileName(dirHandle, baseName);
 
   try {
     const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(fileBlob);
+    await writable.write(best.blob);
     await writable.close();
   } catch (_error) {
-    throw new Error(SAVE_ERROR.FOLDER_UNAVAILABLE);
+    throw new Error("Selected folder is unavailable. Re-choose the folder in Settings.");
   }
 
-  return fileName;
+  return {
+    fileName,
+    savedTo: settings.selectedFolderName || "chosen folder",
+    sourceUrl: best.url,
+    bytes: best.blob.size,
+  };
+}
+
+/**
+ * Fetch top candidates and keep the largest valid image.
+ * This avoids saving a display/srcset-sized asset when a larger original exists.
+ */
+async function pickBestImageBlob(candidateUrls, pageUrl, minWidthHint = 0) {
+  const maxAttempts = Math.min(candidateUrls.length, 6);
+  const viable = [];
+  let lastError = null;
+
+  for (let index = 0; index < maxAttempts; index += 1) {
+    const rawUrl = candidateUrls[index];
+    if (!rawUrl || rawUrl.startsWith("blob:")) {
+      continue;
+    }
+
+    try {
+      const response = await fetchImageSource(rawUrl, pageUrl);
+      if (!response.ok) {
+        lastError = new Error(`Failed to fetch image (${response.status}).`);
+        continue;
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+      const blob = await response.blob();
+      if (!(await isLikelyImageBlob(blob, contentType))) {
+        lastError = new Error("Source did not return image data.");
+        continue;
+      }
+
+      const dimensions = await readImageDimensions(blob);
+      viable.push({
+        url: rawUrl,
+        blob,
+        contentType: contentType || blob.type || "",
+        width: dimensions?.width || 0,
+        height: dimensions?.height || 0,
+      });
+
+      // Early stop: ranked-first candidate is already clearly full-size.
+      if (
+        viable.length === 1 &&
+        (viable[0].width >= Math.max(1600, Number(minWidthHint) || 0) ||
+          blob.size >= 450000)
+      ) {
+        break;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (viable.length === 0) {
+    if (lastError) {
+      throw lastError;
+    }
+    throw new Error("No downloadable image source was found.");
+  }
+
+  viable.sort((a, b) => {
+    const areaDiff = b.width * b.height - a.width * a.height;
+    if (areaDiff !== 0) {
+      return areaDiff;
+    }
+    return b.blob.size - a.blob.size;
+  });
+
+  const best = viable[0];
+  if (
+    Number(minWidthHint) > 0 &&
+    best.width > 0 &&
+    best.width + 2 < Number(minWidthHint)
+  ) {
+    // Keep searching remainder if everything so far is smaller than what the page already rendered.
+    for (let index = maxAttempts; index < candidateUrls.length; index += 1) {
+      const rawUrl = candidateUrls[index];
+      if (!rawUrl || rawUrl.startsWith("blob:")) {
+        continue;
+      }
+      try {
+        const response = await fetchImageSource(rawUrl, pageUrl);
+        if (!response.ok) {
+          continue;
+        }
+        const contentType = response.headers.get("content-type") || "";
+        const blob = await response.blob();
+        if (!(await isLikelyImageBlob(blob, contentType))) {
+          continue;
+        }
+        const dimensions = await readImageDimensions(blob);
+        if ((dimensions?.width || 0) >= Number(minWidthHint)) {
+          return {
+            url: rawUrl,
+            blob,
+            contentType: contentType || blob.type || "",
+          };
+        }
+      } catch (_error) {
+        // keep best so far
+      }
+    }
+  }
+
+  return best;
+}
+
+async function isLikelyImageBlob(blob, contentType) {
+  const type = String(contentType || blob?.type || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+
+  if (type.startsWith("image/")) {
+    return true;
+  }
+
+  if (type && type !== "application/octet-stream" && type !== "binary/octet-stream") {
+    return false;
+  }
+
+  // Some CDNs omit/mislabel content-type — sniff magic bytes.
+  try {
+    const header = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+      return true; // jpeg
+    }
+    if (
+      header.length >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47
+    ) {
+      return true; // png
+    }
+    if (
+      header.length >= 6 &&
+      header[0] === 0x47 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46
+    ) {
+      return true; // gif
+    }
+    if (
+      header.length >= 12 &&
+      header[0] === 0x52 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46 &&
+      header[3] === 0x46 &&
+      header[8] === 0x57 &&
+      header[9] === 0x45 &&
+      header[10] === 0x42 &&
+      header[11] === 0x50
+    ) {
+      return true; // webp
+    }
+  } catch (_error) {
+    return false;
+  }
+
+  return false;
+}
+
+function readImageDimensions(blob) {
+  if (typeof createImageBitmap !== "function") {
+    return Promise.resolve(null);
+  }
+
+  return createImageBitmap(blob)
+    .then((bitmap) => {
+      const size = { width: bitmap.width, height: bitmap.height };
+      bitmap.close?.();
+      return size;
+    })
+    .catch(() => null);
 }
 
 async function makeUniqueFileName(dirHandle, fileName) {

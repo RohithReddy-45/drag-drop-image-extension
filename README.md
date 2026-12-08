@@ -13,6 +13,9 @@ A Manifest V3 Chrome extension that lets you drag images into a transparent drop
   - Popup appears near cursor after configured delay.
   - It stays fixed in that opened position.
   - Image is saved only when dropped into the popup.
+- Full-resolution bias:
+  - Prefers linked originals, `srcset` largest entries, and common CDN “full” URL patterns.
+  - When several candidates fetch successfully, keeps the largest image (not the display-sized one).
 
 ## Open settings page
 
